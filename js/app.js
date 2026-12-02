@@ -51,6 +51,7 @@
     custom: { from: ymd(new Date(t0.getFullYear(), t0.getMonth(), 1)), to: ymd(t0) },
     filter: { q: '', jenis: '', cat: '', from: '', to: '' },
     histLimit: 60,
+    rekapLimit: 12,
     chartJenis: 'pengeluaran',
     trendMode: 'harian',
     loading: false,
@@ -110,12 +111,20 @@
 
   function getRange() {
     const t = today();
+    if (state.mode === 'all') {
+      const ds = semua().map((x) => x.tanggal).sort();
+      const hariIni = ymd(t);
+      const awal = ds.length && ds[0] < hariIni ? ds[0] : hariIni;
+      const akhir = ds.length && ds[ds.length - 1] > hariIni ? ds[ds.length - 1] : hariIni;
+      return { from: awal, to: akhir };
+    }
     if (state.mode === 'today') return { from: ymd(t), to: ymd(t) };
     if (state.mode === 'week') { const s = addDays(t, -((t.getDay() + 6) % 7)); return { from: ymd(s), to: ymd(addDays(s, 6)) }; }
     if (state.mode === 'month') return { from: ymd(new Date(t.getFullYear(), t.getMonth(), 1)), to: ymd(new Date(t.getFullYear(), t.getMonth() + 1, 0)) };
     return { from: state.custom.from, to: state.custom.to };
   }
   function prevRange(r) {
+    if (state.mode === 'all') return null;
     const f = parse(r.from);
     if (state.mode === 'month') return { from: ymd(new Date(f.getFullYear(), f.getMonth() - 1, 1)), to: ymd(new Date(f.getFullYear(), f.getMonth(), 0)) };
     const len = Math.round((parse(r.to) - f) / 864e5) + 1;
@@ -211,25 +220,109 @@
   const skeleton = () => !state.loading ? '<div class="card">' + kosong('📡', 'Data belum bisa dimuat', 'Periksa koneksi internet, lalu tekan tombol segarkan di kanan atas.', false) + '</div>' : '<div class="sk" style="height:150px"></div><div class="minis"><div class="sk" style="height:78px;margin:0"></div><div class="sk" style="height:78px;margin:0"></div></div><div class="sk" style="height:200px"></div>';
 
   function periodeUI() {
-    const opsi = [['today', 'Hari ini'], ['week', 'Minggu ini'], ['month', 'Bulan ini'], ['custom', 'Kustom']];
+    const opsi = [['today', 'Hari ini'], ['week', 'Minggu ini'], ['month', 'Bulan ini'], ['all', 'Semua'], ['custom', 'Kustom']];
     return '<div class="chips" role="tablist">' + opsi.map((o) => '<button class="chip' + (state.mode === o[0] ? ' on' : '') + '" role="tab" data-act="mode" data-v="' + o[0] + '">' + o[1] + '</button>').join('') + '</div>' +
       (state.mode === 'custom' ? '<div class="daterow"><label>Dari<input type="date" id="c-from" value="' + state.custom.from + '"></label><label>Sampai<input type="date" id="c-to" value="' + state.custom.to + '"></label></div>' : '');
+  }
+
+  /* ---------- Akumulasi seluruh transaksi ---------- */
+  function akumulasiCard() {
+    const all = semua();
+    if (!all.length) return '';
+    const inc = sum(all, 'pemasukan'), exp = sum(all, 'pengeluaran'), saldo = inc - exp;
+    const awal = all.reduce((a, t) => (t.tanggal < a ? t.tanggal : a), all[0].tanggal);
+    return '<div class="card"><h3>Akumulasi semua transaksi · sejak ' + fmtTgl(awal) + '</h3>' +
+      '<div class="akum-saldo ' + (saldo < 0 ? 'neg' : 'pos') + '">' + rp(saldo) + '</div>' +
+      '<small class="sub">Selisih keseluruhan (pemasukan − pengeluaran)</small>' +
+      '<div class="akum-row"><div><small>Total pemasukan</small><strong class="pos">' + rp(inc) + '</strong></div>' +
+      '<div><small>Total pengeluaran</small><strong class="neg">' + rp(exp) + '</strong></div></div>' +
+      '<p class="sub" style="margin-top:10px">' + all.length + ' transaksi · <button class="link" data-act="mode" data-v="all" style="min-height:0">Lihat dashboard akumulasi</button> · <button class="link" data-act="tab" data-v="grafik" style="min-height:0">Rekap per bulan</button></p></div>';
+  }
+
+  function rekapBulanan() {
+    const all = semua();
+    if (!all.length) return [];
+    const peta = {};
+    all.forEach((t) => {
+      const k = t.tanggal.slice(0, 7);
+      const b = peta[k] || (peta[k] = { inc: 0, exp: 0 });
+      b[t.jenis === 'pemasukan' ? 'inc' : 'exp'] += t.nominal;
+    });
+    const keys = Object.keys(peta).sort();
+    const nowK = ymd(today()).slice(0, 7);
+    const akhir = keys[keys.length - 1] > nowK ? keys[keys.length - 1] : nowK;
+    let y = Number(keys[0].slice(0, 4)), m = Number(keys[0].slice(5, 7));
+    const out = [];
+    let saldo = 0;
+    for (let guard = 0; guard < 600; guard++) {
+      const k = y + '-' + pad(m);
+      const b = peta[k] || { inc: 0, exp: 0 };
+      saldo += b.inc - b.exp;
+      out.push({ k: k, label: BULAN[m - 1] + ' ' + y, inc: b.inc, exp: b.exp, saldo: saldo });
+      if (k >= akhir) break;
+      m++; if (m > 12) { m = 1; y++; }
+    }
+    return out;
+  }
+
+  function saldoSvg(rows) {
+    const W = 340, H = 150, px = 14, pt = 10, pb = 22, n = rows.length;
+    const vals = rows.map((r) => r.saldo);
+    const lo = Math.min(0, ...vals);
+    let hi = Math.max(0, ...vals);
+    if (hi === lo) hi = lo + 1;
+    const X = (i) => (n === 1 ? W / 2 : px + (i / (n - 1)) * (W - 2 * px));
+    const Y = (v) => pt + ((hi - v) / (hi - lo)) * (H - pt - pb);
+    const pts = rows.map((r, i) => [X(i), Y(r.saldo)]);
+    const garis = pts.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' ');
+    const z = Y(0).toFixed(1);
+    const area = n > 1 ? garis + ' L' + pts[n - 1][0].toFixed(1) + ' ' + z + ' L' + pts[0][0].toFixed(1) + ' ' + z + ' Z' : '';
+    const step = Math.max(1, Math.ceil(n / 6));
+    let g = '<defs><linearGradient id="gL" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#14b8a6"/></linearGradient>' +
+      '<linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b82f6" stop-opacity=".22"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></linearGradient></defs>';
+    g += '<line x1="0" x2="' + W + '" y1="' + z + '" y2="' + z + '" stroke="#cbd5e1" stroke-dasharray="4 4"/>';
+    if (area) g += '<path d="' + area + '" fill="url(#gA)"/><path d="' + garis + '" fill="none" stroke="url(#gL)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
+    pts.forEach((q, i) => {
+      if (n <= 24 || i === n - 1) g += '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="' + (i === n - 1 ? 4 : 3) + '" fill="#fff" stroke="#3b82f6" stroke-width="2"><title>' + esc(rows[i].label) + ' — saldo ' + rp(rows[i].saldo) + '</title></circle>';
+    });
+    rows.forEach((r, i) => {
+      if ((n - 1 - i) % step === 0) g += '<text x="' + X(i).toFixed(1) + '" y="' + (H - 6) + '" font-size="9.5" text-anchor="' + (n === 1 ? 'middle' : i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle') + '" fill="#94a3b8">' + esc(r.label) + '</text>';
+    });
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Grafik saldo kumulatif per bulan">' + g + '</svg>';
+  }
+
+  const kk = (n) => (n < 0 ? '-' : '') + ribuan(n);
+
+  function rekapCard() {
+    const rows = rekapBulanan();
+    if (!rows.length) return '';
+    const akhir = rows[rows.length - 1];
+    const tampil = rows.slice().reverse().slice(0, state.rekapLimit);
+    return '<div class="card"><h3>Akumulasi per bulan · seluruh transaksi</h3>' +
+      '<div class="akum-saldo ' + (akhir.saldo < 0 ? 'neg' : 'pos') + '">' + rp(akhir.saldo) + '</div>' +
+      '<small class="sub">Saldo kumulatif sampai ' + esc(akhir.label) + '</small>' +
+      '<div class="chart" style="margin-top:8px">' + saldoSvg(rows) + '</div>' +
+      '<div class="rk rk-h"><span>Bulan</span><span>Masuk</span><span>Keluar</span><span>Saldo</span></div>' +
+      tampil.map((r) => '<div class="rk"><span>' + esc(r.label) + '</span><span class="pos">' + (r.inc ? kk(r.inc) : '–') + '</span><span class="neg">' + (r.exp ? kk(r.exp) : '–') + '</span><b class="' + (r.saldo < 0 ? 'neg' : 'pos') + '">' + kk(r.saldo) + '</b></div>').join('') +
+      '<p class="sub" style="margin-top:8px">Angka dalam Rupiah. Saldo = total pemasukan dikurangi total pengeluaran sejak bulan pertama.</p>' +
+      (rows.length > state.rekapLimit ? '<button class="btn block" data-act="morerk" style="margin-top:10px">Tampilkan bulan sebelumnya</button>' : '') + '</div>';
   }
 
   /* ---------- Tampilan: Beranda ---------- */
   function viewBeranda() {
     if (!state.loaded) return skeleton();
     const r = getRange(), pr = prevRange(r);
-    const cur = inRange(r), prev = inRange(pr);
+    const cur = inRange(r), prev = pr ? inRange(pr) : [];
     const inc = sum(cur, 'pemasukan'), exp = sum(cur, 'pengeluaran'), saldo = inc - exp;
     const pExp = sum(prev, 'pengeluaran');
     const ch = pctChange(exp, pExp);
-    let pill = 'Belum ada pembanding (' + prevLabel() + ')';
+    let pill = pr ? 'Belum ada pembanding (' + prevLabel() + ')' : 'Sejak ' + fmtTgl(r.from);
     if (ch !== null) pill = (ch > 0 ? '▲ ' : ch < 0 ? '▼ ' : '＝ ') + Math.abs(ch).toFixed(ch === 0 ? 0 : 1).replace('.', ',') + '% vs ' + prevLabel();
 
     let h = periodeUI();
     h += '<section class="hero"><small>Total Pengeluaran</small><div class="big">' + rp(exp) + '</div><div class="per">' + esc(fmtRange(r)) + '</div><span class="pill">' + pill + '</span></section>';
     h += '<div class="minis"><div class="card mini"><small>Pemasukan</small><strong class="pos">' + rp(inc) + '</strong></div><div class="card mini"><small>Selisih</small><strong class="' + (saldo < 0 ? 'neg' : 'pos') + '">' + rp(saldo) + '</strong></div></div>';
+    if (state.mode !== 'all') h += akumulasiCard();
 
     if (cur.length) h += '<div class="card"><h3>Insight periode ini</h3>' + insights(cur, r, exp, inc, pExp) + '</div>';
     else h += '<div class="card">' + kosong('🌤️', 'Belum ada transaksi', 'Tidak ada catatan pada periode ini.', true) + '</div>';
@@ -378,6 +471,7 @@
       trendSvg(bs) +
       '<div class="legend-row"><span style="--c:#e11d74">Pengeluaran</span><span style="--c:#0d9488">Pemasukan</span></div>' +
       (maks && maks.exp > 0 ? '<p class="sub" style="margin-top:10px">Rata-rata pengeluaran <b>' + rp(rata) + '</b> per ' + (state.trendMode === 'harian' ? 'hari' : 'bulan') + ' · tertinggi pada <b>' + esc(maks.full) + '</b> (' + rp(maks.exp) + ')</p>' : '') + '</div>';
+    h += rekapCard();
     return h;
   }
 
@@ -555,6 +649,7 @@
       case 'cj': state.chartJenis = v; render(); break;
       case 'tm': state.trendMode = v; render(); break;
       case 'more': state.histLimit += 60; $('#h-list').innerHTML = histList(); break;
+      case 'morerk': state.rekapLimit += 12; render(); break;
       case 'sj': S.jenis = v; S.kategori = ''; sheetPartial(); break;
       case 'sk': S.kategori = v; galat('e-kat', ''); sheetPartial(); break;
       default: break;
