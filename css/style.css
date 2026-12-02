@@ -256,3 +256,13 @@ input:focus, select:focus { border-color: var(--blue); box-shadow: 0 0 0 4px rgb
 .login form { width: min(100vw - 48px, 400px); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* ---------- Akumulasi ---------- */
+.akum-saldo { font-size: 30px; font-weight: 800; letter-spacing: -.03em; margin: 2px 0 0; }
+.akum-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.akum-row small { display: block; color: var(--muted); font-size: 12px; font-weight: 600; }
+.akum-row strong { display: block; font-size: 16px; margin-top: 2px; letter-spacing: -.01em; }
+.rk { display: grid; grid-template-columns: 62px 1fr 1fr 1fr; gap: 6px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 12px; text-align: right; align-items: center; }
+.rk > :first-child { text-align: left; font-weight: 650; }
+.rk b { font-weight: 700; }
+.rk-h { color: var(--muted); font-weight: 650; border-top: 0; margin-top: 10px; padding-bottom: 6px; }
